@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,6 +24,24 @@ def _deletion_retention_expired(user: User) -> bool:
     deleted_at = user.deleted_at.replace(tzinfo=UTC) if user.deleted_at.tzinfo is None else user.deleted_at
     return deleted_at <= datetime.now(UTC) - timedelta(days=SOFT_DELETE_RETENTION_DAYS)
 
+
+def _authenticate_user(db: Session, username: str, password: str) -> User:
+    user = db.scalar(select(User).where(or_(User.username == username, User.email == username)))
+    if not user or not verify_password(password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Tên tài khoản/email hoặc mật khẩu không đúng",
+        )
+    if not user.is_active:
+        if user.admin_locked_at:
+            details = ["Tài khoản đã bị admin vô hiệu hóa và cần được duyệt để mở lại"]
+            if user.admin_locked_reason:
+                details.append(f"Lý do vô hiệu hóa: {user.admin_locked_reason}")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=". ".join(details))
+        if user.deleted_at:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đang chờ xóa và có thể mở lại")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị vô hiệu hóa và có thể mở lại")
+    return user
 
 @router.post("/register")
 def register(payload: UserCreate, db: Session = Depends(get_db)):
@@ -75,6 +94,13 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị vô hiệu hóa và có thể mở lại")
     token = create_access_token(str(user.id))
     return ok(TokenResponse(access_token=token, user=UserOut.model_validate(user)), "Đăng nhập thành công")
+
+
+@router.post("/token", include_in_schema=False)
+def swagger_token(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    user = _authenticate_user(db, form.username, form.password)
+    token = create_access_token(str(user.id))
+    return {"access_token": token, "token_type": "bearer"}
 
 
 @router.post("/reactivate")
