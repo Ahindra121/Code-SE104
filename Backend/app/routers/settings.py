@@ -86,7 +86,7 @@ def get_course_settings(
     current_user: User = Depends(require_roles(UserRole.student, UserRole.instructor, UserRole.admin)),
 ):
     course = db.get(Course, course_id)
-    if not course or course.is_deleted:
+    if not course:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     if current_user.role == UserRole.instructor:
         assert_course_owner(course, current_user)

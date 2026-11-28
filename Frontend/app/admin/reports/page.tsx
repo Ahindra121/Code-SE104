@@ -13,7 +13,7 @@ type AdminReport = {
   courses: number
   enrollments: number
   certificates: number
-  revenue: number
+  enrollment_list_value: number
   pending_courses: number
   pending_deletions: number
   pending_reactivations: number
@@ -34,7 +34,7 @@ const emptyReport: AdminReport = {
   courses: 0,
   enrollments: 0,
   certificates: 0,
-  revenue: 0,
+  enrollment_list_value: 0,
   pending_courses: 0,
   pending_deletions: 0,
   pending_reactivations: 0,
@@ -89,7 +89,7 @@ export default function AdminReportsPage() {
   }
 
   const reportCards = [
-    { title: "Doanh thu", value: `${report.revenue.toLocaleString("vi-VN")}đ`, description: "Tổng doanh thu ước tính từ các lượt ghi danh", icon: FileText },
+    { title: "Giá trị ghi danh", value: `${(report.enrollment_list_value ?? 0).toLocaleString("vi-VN")}đ`, description: "Tổng giá niêm yết theo lượt ghi danh", icon: FileText },
     { title: "Người dùng", value: report.users.toLocaleString("vi-VN"), description: `${report.instructors.toLocaleString("vi-VN")} giảng viên trong hệ thống`, icon: UserRound },
     { title: "Nội dung cần duyệt", value: (report.pending_courses + report.pending_deletions).toString(), description: `${report.pending_courses} khóa học, ${report.pending_deletions} yêu cầu xóa/lưu trữ`, icon: BookOpen },
   ]

@@ -75,6 +75,15 @@ class CourseDeletionRequestOut(BaseModel):
     instructor: UserOut | None = None
 
 
+class CourseInstructorOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    full_name: str | None
+    bio: str | None
+
+
 class CourseOut(CourseBase):
     model_config = ConfigDict(from_attributes=True)
 
@@ -88,7 +97,7 @@ class CourseOut(CourseBase):
     reviewed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
-    instructor: UserOut | None = None
+    instructor: CourseInstructorOut | None = None
     rating: float = 0
     reviews_count: int = 0
     students_count: int = 0

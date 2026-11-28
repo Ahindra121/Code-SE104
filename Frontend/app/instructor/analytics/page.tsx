@@ -13,7 +13,7 @@ type CourseReport = {
   title: string
   category: string
   students: number
-  revenue: number
+  enrollment_list_value: number
   rating: number
   completion_rate: number
   average_quiz_score: number
@@ -32,11 +32,11 @@ export default function AnalyticsPage() {
   }, [])
 
   const summary = useMemo(() => {
-    const revenue = courses.reduce((sum, course) => sum + course.revenue, 0)
+    const enrollmentListValue = courses.reduce((sum, course) => sum + (course.enrollment_list_value ?? 0), 0)
     const students = courses.reduce((sum, course) => sum + course.students, 0)
     const rating = courses.length === 0 ? 0 : courses.reduce((sum, course) => sum + course.rating, 0) / courses.length
     const completion = courses.length === 0 ? 0 : courses.reduce((sum, course) => sum + course.completion_rate, 0) / courses.length
-    return { revenue, students, rating, completion }
+    return { enrollmentListValue, students, rating, completion }
   }, [courses])
 
   return (
@@ -68,7 +68,7 @@ export default function AnalyticsPage() {
         {error && <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
 
         <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Tổng doanh thu</p><p className="text-2xl font-bold text-foreground">{summary.revenue.toLocaleString("vi-VN")}đ</p></div><DollarSign className="h-6 w-6 text-green-600" /></div></CardContent></Card>
+          <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Giá trị ghi danh theo giá niêm yết</p><p className="text-2xl font-bold text-foreground">{summary.enrollmentListValue.toLocaleString("vi-VN")}đ</p></div><DollarSign className="h-6 w-6 text-green-600" /></div></CardContent></Card>
           <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Tổng học viên</p><p className="text-2xl font-bold text-foreground">{summary.students.toLocaleString("vi-VN")}</p></div><Users className="h-6 w-6 text-blue-600" /></div></CardContent></Card>
           <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Đánh giá TB</p><p className="text-2xl font-bold text-foreground">{summary.rating.toFixed(1)}</p></div><Star className="h-6 w-6 text-yellow-600" /></div></CardContent></Card>
           <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Hoàn thành TB</p><p className="text-2xl font-bold text-foreground">{Math.round(summary.completion)}%</p></div><Award className="h-6 w-6 text-purple-600" /></div></CardContent></Card>
@@ -90,7 +90,7 @@ export default function AnalyticsPage() {
                     <tr className="border-b border-border">
                       <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Khóa học</th>
                       <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Học viên</th>
-                      <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Doanh thu</th>
+                      <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Giá trị ghi danh</th>
                       <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Đánh giá</th>
                       <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Hoàn thành</th>
                     </tr>
@@ -100,7 +100,7 @@ export default function AnalyticsPage() {
                       <tr key={course.course_id} className="border-b border-border last:border-0 hover:bg-muted/50">
                         <td className="px-4 py-3"><div className="flex items-center gap-2"><BookOpen className="h-4 w-4 text-primary" /><span className="font-medium text-foreground">{course.title}</span><Badge variant="outline">{course.category}</Badge></div></td>
                         <td className="px-4 py-3 text-right text-foreground">{course.students.toLocaleString("vi-VN")}</td>
-                        <td className="px-4 py-3 text-right text-foreground">{course.revenue.toLocaleString("vi-VN")}đ</td>
+                        <td className="px-4 py-3 text-right text-foreground">{(course.enrollment_list_value ?? 0).toLocaleString("vi-VN")}đ</td>
                         <td className="px-4 py-3 text-right text-foreground">{course.rating.toFixed(1)}</td>
                         <td className="px-4 py-3 text-right"><Badge variant={course.completion_rate >= 75 ? "default" : "secondary"}>{Math.round(course.completion_rate)}%</Badge></td>
                       </tr>

@@ -18,11 +18,10 @@ from app.models.entities import (
     FinalTestQuestionType,
     FinalTestSubmission,
     FinalTestSubmissionStatus,
-    LearningProgress,
-    Lesson,
     User,
     UserRole,
 )
+from app.routers.progress import calculate_course_progress, require_enrollment
 from app.schemas.common import ok
 from app.schemas.final_test import (
     FinalTestCreate,
@@ -48,41 +47,12 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _require_enrolled(db: Session, student_id: int, course_id: int) -> Enrollment:
-    enrollment = db.scalar(
-        select(Enrollment).where(
-            Enrollment.student_id == student_id,
-            Enrollment.course_id == course_id,
-            Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
-        )
-    )
-    if not enrollment:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enrollment required")
-    return enrollment
-
-
-def _lesson_completion_state(db: Session, student_id: int, course_id: int) -> tuple[int, int]:
-    total_lessons = db.scalar(
-        select(func.count(Lesson.id)).where(
-            Lesson.course_id == course_id,
-            Lesson.is_deleted.is_(False),
-            Lesson.is_visible.is_(True),
-        )
-    ) or 0
-    completed_lessons = db.scalar(
-        select(func.count(LearningProgress.id)).where(
-            LearningProgress.student_id == student_id,
-            LearningProgress.course_id == course_id,
-            LearningProgress.is_completed.is_(True),
-        )
-    ) or 0
-    return int(total_lessons), int(completed_lessons)
-
-
 def _assert_eligible(db: Session, student_id: int, course_id: int) -> None:
-    _require_enrolled(db, student_id, course_id)
-    total_lessons, completed_lessons = _lesson_completion_state(db, student_id, course_id)
-    if total_lessons == 0 or completed_lessons < total_lessons:
+    enrollment = require_enrollment(db, student_id, course_id)
+    if not enrollment.course.require_final_test:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Final test is not required for this course")
+    progress = calculate_course_progress(db, student_id, course_id)
+    if not progress.total_lessons or progress.completed_lessons != progress.total_lessons:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You must complete all lessons before taking the final test",
@@ -151,15 +121,14 @@ def check_final_test_eligibility(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.student)),
 ):
-    _require_enrolled(db, current_user.id, course_id)
-    course = db.get(Course, course_id)
-    if course and not course.require_final_test:
+    enrollment = require_enrollment(db, current_user.id, course_id)
+    if not enrollment.course.require_final_test:
         return ok(FinalTestEligibilityOut(eligible=False, reason="Final test is not required for this course"))
     final_test = db.scalar(select(FinalTest.id).where(FinalTest.course_id == course_id, FinalTest.is_active.is_(True)))
     if not final_test:
         return ok(FinalTestEligibilityOut(eligible=False, reason="Final test is not available"))
-    total_lessons, completed_lessons = _lesson_completion_state(db, current_user.id, course_id)
-    if total_lessons > 0 and completed_lessons >= total_lessons:
+    progress = calculate_course_progress(db, current_user.id, course_id)
+    if progress.total_lessons and progress.completed_lessons == progress.total_lessons:
         return ok(FinalTestEligibilityOut(eligible=True, reason="All lessons completed"))
     return ok(
         FinalTestEligibilityOut(
@@ -273,7 +242,7 @@ def my_final_test_submissions(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.student)),
 ):
-    _require_enrolled(db, current_user.id, course_id)
+    require_enrollment(db, current_user.id, course_id)
     submissions = db.scalars(
         select(FinalTestSubmission)
         .where(FinalTestSubmission.course_id == course_id, FinalTestSubmission.student_id == current_user.id)

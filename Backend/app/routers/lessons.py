@@ -1,4 +1,6 @@
 from datetime import UTC, datetime, timedelta
+from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import RedirectResponse
@@ -15,7 +17,7 @@ from app.schemas.progress import LessonProgressUpdate, ProgressOut
 from app.routers.progress import apply_progress_update, require_enrollment, sync_lesson_completion
 from app.services.course_service import assert_course_owner
 from app.services.settings_service import get_extensions_setting, get_int_setting
-from app.services.storage_service import create_signed_url, delete_storage_file, upload_file_to_storage
+from app.services.storage_service import create_signed_url, delete_storage_file, storage_object_path, upload_file_to_storage
 
 router = APIRouter(prefix="/lessons", tags=["Lessons"])
 CONTENT_RESTORE_DAYS = 30
@@ -38,15 +40,7 @@ def can_access_lesson(db: Session, user: User, lesson: Lesson) -> bool:
         return True
     if user.role == UserRole.instructor and lesson.course.instructor_id == user.id:
         return True
-    return bool(
-        db.scalar(
-            select(Enrollment).where(
-                Enrollment.student_id == user.id,
-                Enrollment.course_id == lesson.course_id,
-                Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
-            )
-        )
-    )
+    return user.role == UserRole.student and lesson.is_visible and is_enrolled_in_course(db, user, lesson.course_id)
 
 
 def is_enrolled_in_course(db: Session, user: User, course_id: int) -> bool:
@@ -61,8 +55,43 @@ def is_enrolled_in_course(db: Session, user: User, course_id: int) -> bool:
     )
 
 
-def _delete_upload(url: str | None) -> None:
-    delete_storage_file(url, settings.supabase_lesson_files_bucket)
+def _asset_folder(lesson: Lesson, kind: Literal["video", "document"]) -> str:
+    return f"courses/course_{lesson.course_id}/lessons/lesson_{lesson.id}/{kind}s"
+
+
+def _validate_asset_link(url: str | None) -> None:
+    if url is None:
+        return
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid lesson file link") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or storage_object_path(url, settings.supabase_lesson_files_bucket):
+        raise HTTPException(status_code=400, detail="Provide an external HTTP link or upload the lesson file")
+
+
+def _lesson_asset_url(lesson: Lesson, kind: Literal["video", "document"]) -> str | None:
+    value = lesson.video_url if kind == "video" else lesson.document_url
+    if not value:
+        return None
+    bucket = settings.supabase_lesson_files_bucket
+    path = storage_object_path(value, bucket)
+    if path:
+        if path.rpartition("/")[0] != _asset_folder(lesson, kind):
+            return None
+        return create_signed_url(path, bucket, expires_in=14400 if kind == "video" else 3600)
+    if value.startswith(("http://", "https://", "/uploads/")):
+        return value
+    return None
+
+
+def _accessible_lesson(db: Session, lesson_id: int, user: User) -> Lesson:
+    lesson = db.get(Lesson, lesson_id)
+    if not lesson or lesson.is_deleted or not lesson.course:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    if not can_access_lesson(db, user, lesson):
+        raise HTTPException(status_code=403, detail="Lesson access denied")
+    return lesson
 
 
 async def _save_upload(
@@ -81,7 +110,6 @@ async def _save_upload(
         invalid_message=invalid_message,
         size_message=size_message,
         bucket=settings.supabase_lesson_files_bucket,
-        public=True,
     )
 
 
@@ -141,16 +169,17 @@ def list_lessons(
         filters.append(Lesson.is_deleted.is_(False))
     lessons = db.scalars(select(Lesson).where(*filters).order_by(Lesson.order_index)).all()
     if current_user.role == UserRole.student:
-        enrolled = db.scalar(
-            select(Enrollment).where(
-                Enrollment.student_id == current_user.id,
-                Enrollment.course_id == course_id,
-                Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
-            )
-        )
+        enrolled = is_enrolled_in_course(db, current_user, course_id)
         if not enrolled and course.status != CourseStatus.approved:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enrollment required")
         lessons = [lesson for lesson in lessons if lesson.is_visible]
+        if not enrolled:
+            return ok([
+                LessonOut.model_validate(lesson).model_copy(update={
+                    "content": None, "video_url": None, "document_url": None, "document_name": None, "document_type": None,
+                })
+                for lesson in lessons
+            ])
     return ok([LessonOut.model_validate(lesson) for lesson in lessons])
 
 
@@ -160,6 +189,8 @@ def create_lesson(payload: LessonCreate, db: Session = Depends(get_db), current_
     if not course or course.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     assert_course_owner(course, current_user)
+    _validate_asset_link(payload.video_url)
+    _validate_asset_link(payload.document_url)
     lesson = Lesson(**payload.model_dump())
     db.add(lesson)
     db.commit()
@@ -202,14 +233,25 @@ def reorder_lessons(
 
 @router.get("/{lesson_id}")
 def get_lesson(lesson_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    lesson = db.get(Lesson, lesson_id)
-    if not lesson or lesson.is_deleted or not lesson.course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
-    if lesson.course.is_deleted and not can_access_lesson(db, current_user, lesson):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
-    if not can_access_lesson(db, current_user, lesson):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enrollment required")
-    return ok(LessonOut.model_validate(lesson))
+    lesson = _accessible_lesson(db, lesson_id, current_user)
+    return ok(LessonOut.model_validate(lesson).model_copy(update={
+        "video_url": _lesson_asset_url(lesson, "video"),
+        "document_url": _lesson_asset_url(lesson, "document"),
+    }))
+
+
+@router.get("/{lesson_id}/media/{kind}")
+def get_lesson_media(
+    lesson_id: int,
+    kind: Literal["video", "document"],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lesson = _accessible_lesson(db, lesson_id, current_user)
+    url = _lesson_asset_url(lesson, kind)
+    if not url:
+        raise HTTPException(status_code=404, detail="Lesson file not found")
+    return ok({"url": url})
 
 
 @router.patch("/{lesson_id}")
@@ -219,23 +261,31 @@ def update_lesson(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.instructor)),
 ):
-    lesson = db.get(Lesson, lesson_id)
+    lesson = db.get(Lesson, lesson_id, with_for_update=True)
     if not lesson or lesson.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
     assert_course_owner(lesson.course, current_user)
     updates = payload.model_dump(exclude_unset=True)
     old_video_url = lesson.video_url
     old_document_url = lesson.document_url
+    video_changed = "video_url" in updates and updates["video_url"] != old_video_url
+    document_changed = "document_url" in updates and updates["document_url"] != old_document_url
+    if video_changed:
+        _validate_asset_link(updates["video_url"])
+    if document_changed:
+        _validate_asset_link(updates["document_url"])
     for field, value in updates.items():
         setattr(lesson, field, value)
-    if "video_url" in updates and updates["video_url"] != old_video_url:
-        _delete_upload(old_video_url)
-    if "document_url" in updates and updates["document_url"] != old_document_url:
-        _delete_upload(old_document_url)
-        if not updates["document_url"]:
-            lesson.document_name = None
-            lesson.document_type = None
+    if document_changed and not lesson.document_url:
+        lesson.document_name = None
+        lesson.document_type = None
+    video_folder = _asset_folder(lesson, "video")
+    document_folder = _asset_folder(lesson, "document")
     db.commit()
+    if video_changed:
+        delete_storage_file(old_video_url, settings.supabase_lesson_files_bucket, video_folder)
+    if document_changed:
+        delete_storage_file(old_document_url, settings.supabase_lesson_files_bucket, document_folder)
     db.refresh(lesson)
     return ok(LessonOut.model_validate(lesson), "Lesson updated")
 
@@ -247,12 +297,12 @@ async def upload_lesson_video(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.instructor)),
 ):
-    lesson = db.get(Lesson, lesson_id)
+    lesson = db.get(Lesson, lesson_id, with_for_update=True)
     if not lesson or lesson.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
     assert_course_owner(lesson.course, current_user)
 
-    upload_dir = f"courses/course_{lesson.course_id}/lessons/lesson_{lesson.id}/videos"
+    upload_dir = _asset_folder(lesson, "video")
     max_size_mb = get_int_setting(db, "max_video_size_mb")
     new_url, _, _ = await _save_upload(
         file,
@@ -262,9 +312,10 @@ async def upload_lesson_video(
         "Sai dinh dang video",
         f"Video vuot qua dung luong toi da {max_size_mb}MB",
     )
-    _delete_upload(lesson.video_url)
+    old_url = lesson.video_url
     lesson.video_url = new_url
     db.commit()
+    delete_storage_file(old_url, settings.supabase_lesson_files_bucket, upload_dir)
     db.refresh(lesson)
     return ok(LessonOut.model_validate(lesson), "Video uploaded")
 
@@ -276,12 +327,12 @@ async def upload_lesson_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.instructor)),
 ):
-    lesson = db.get(Lesson, lesson_id)
+    lesson = db.get(Lesson, lesson_id, with_for_update=True)
     if not lesson or lesson.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
     assert_course_owner(lesson.course, current_user)
 
-    upload_dir = f"courses/course_{lesson.course_id}/lessons/lesson_{lesson.id}/documents"
+    upload_dir = _asset_folder(lesson, "document")
     max_size_mb = get_int_setting(db, "max_document_size_mb")
     new_url, document_name, document_type = await _save_upload(
         file,
@@ -291,25 +342,23 @@ async def upload_lesson_document(
         "Sai dinh dang tai lieu",
         f"Tai lieu vuot qua dung luong toi da {max_size_mb}MB",
     )
-    _delete_upload(lesson.document_url)
+    old_url = lesson.document_url
     lesson.document_url = new_url
     lesson.document_name = document_name
     lesson.document_type = document_type
     db.commit()
+    delete_storage_file(old_url, settings.supabase_lesson_files_bucket, upload_dir)
     db.refresh(lesson)
     return ok(LessonOut.model_validate(lesson), "Document uploaded")
 
 
 @router.get("/{lesson_id}/download-document")
 def download_lesson_document(lesson_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    lesson = db.get(Lesson, lesson_id)
-    if not lesson or lesson.is_deleted or not lesson.course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
-    if not can_access_lesson(db, current_user, lesson):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enrollment required")
-    if not lesson.document_url:
+    lesson = _accessible_lesson(db, lesson_id, current_user)
+    url = _lesson_asset_url(lesson, "document")
+    if not url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    return RedirectResponse(create_signed_url(lesson.document_url, settings.supabase_lesson_files_bucket, expires_in=300))
+    return RedirectResponse(url)
 
 
 @router.get("/{lesson_id}/progress")

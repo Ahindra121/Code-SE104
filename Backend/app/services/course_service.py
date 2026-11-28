@@ -1,11 +1,8 @@
-from decimal import Decimal
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.entities import Course, Enrollment, EnrollmentStatus, Review, User
-from app.schemas.course import CourseOut
-from app.schemas.user import UserOut
+from app.schemas.course import CourseInstructorOut, CourseOut
 
 
 def course_to_out(db: Session, course: Course) -> CourseOut:
@@ -39,7 +36,7 @@ def course_to_out(db: Session, course: Course) -> CourseOut:
         reviewed_at=course.reviewed_at,
         created_at=course.created_at,
         updated_at=course.updated_at,
-        instructor=UserOut.model_validate(course.instructor) if course.instructor else None,
+        instructor=CourseInstructorOut.model_validate(course.instructor) if course.instructor else None,
         rating=round(float(rating or 0), 2),
         reviews_count=int(reviews_count or 0),
         students_count=int(students_count),

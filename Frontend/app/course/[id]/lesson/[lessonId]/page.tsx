@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
-import { API_BASE_URL, apiFetch } from "@/lib/api"
-import { getStoredToken, getStoredUser } from "@/lib/auth"
+import { apiFetch } from "@/lib/api"
+import { getStoredUser } from "@/lib/auth"
+import { downloadLessonDocument, lessonMediaUrl } from "@/lib/lesson-media"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -65,12 +66,6 @@ type ProgressOut = {
   document_viewed: boolean
   is_completed: boolean
   completed_at?: string | null
-}
-
-function assetUrl(url?: string | null) {
-  if (!url) return ""
-  if (/^https?:\/\//i.test(url)) return url
-  return `${API_BASE_URL}${url}`
 }
 
 function isPdf(url?: string | null) {
@@ -424,7 +419,7 @@ export default function LessonPage() {
 
   function handleViewContent() {
     if (!lesson?.document_url) return
-    window.open(assetUrl(lesson.document_url), "_blank", "noopener,noreferrer")
+    window.open(lessonMediaUrl(lesson.document_url), "_blank", "noopener,noreferrer")
   }
 
   async function handleDownloadDocument() {
@@ -432,21 +427,7 @@ export default function LessonPage() {
 
     try {
       setError(null)
-      const token = getStoredToken()
-      const response = await fetch(`${API_BASE_URL}/api/lessons/${lesson.id}/download-document`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-      if (!response.ok) throw new Error("Không tải được tài liệu")
-
-      const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement("a")
-      link.href = url
-      link.download = lesson.document_name || "lesson-document"
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      URL.revokeObjectURL(url)
+      await downloadLessonDocument(lesson.id, lesson.document_name)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không tải được tài liệu")
     }
@@ -549,8 +530,8 @@ export default function LessonPage() {
   const quizReady = questions.length > 0 && answeredCount === questions.length
   const canStudy = viewerRole === "student"
   const hasLearningContent = Boolean(lesson.video_url || lesson.document_url)
-  const videoSrc = assetUrl(lesson.video_url)
-  const documentSrc = assetUrl(lesson.document_url)
+  const videoSrc = lessonMediaUrl(lesson.video_url)
+  const documentSrc = lessonMediaUrl(lesson.document_url)
   const canPreviewDocument = isPdf(lesson.document_url)
   const progressPercent = Math.round(lessonProgress?.progress_percent ?? 0)
   const isCompleted = Boolean(lessonProgress?.is_completed)

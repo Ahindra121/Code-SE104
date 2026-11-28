@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { API_BASE_URL, apiFetch } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
+import { downloadLessonDocument, lessonMediaUrl } from "@/lib/lesson-media"
 import { getCourseThumbnailUrl } from "@/lib/course-thumbnail"
 import { getStoredUser, redirectPathForRole } from "@/lib/auth"
 import { LogoutButton } from "@/components/logout-button"
@@ -347,12 +348,6 @@ function validateThumbnailFile(_file: File) {
 function uploadRuleText(limits: UploadLimits, maxKey: string, extensionsKey: string) {
   const extensions = (limits[extensionsKey] || "").split(",").map((item) => item.trim()).filter(Boolean).join(", ")
   return `${extensions || "Theo cài đặt hệ thống"}; tối đa ${limits[maxKey] || "?"}MB.`
-}
-
-function assetUrl(url?: string | null) {
-  if (!url) return ""
-  if (/^https?:\/\//i.test(url)) return url
-  return `${API_BASE_URL}${url}`
 }
 
 export default function CourseEditorPage() {
@@ -791,6 +786,32 @@ export default function CourseEditorPage() {
       setMessage("Đã khôi phục bài học.")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không khôi phục được bài học")
+    }
+  }
+
+  async function handleViewLessonMedia(lessonId: number, kind: "video" | "document") {
+    const tab = window.open("", "_blank")
+    if (!tab) {
+      setError("Vui lòng cho phép trình duyệt mở thẻ mới để xem tệp")
+      return
+    }
+    tab.opener = null
+    try {
+      setError(null)
+      const result = await apiFetch<{ url: string }>(`/lessons/${lessonId}/media/${kind}`)
+      tab.location.replace(lessonMediaUrl(result.data.url))
+    } catch (err) {
+      tab.close()
+      setError(err instanceof Error ? err.message : "Không mở được tệp bài học")
+    }
+  }
+
+  async function handleDownloadLessonDocument(lesson: Lesson) {
+    try {
+      setError(null)
+      await downloadLessonDocument(lesson.id, lesson.document_name)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không tải được tài liệu")
     }
   }
 
@@ -1677,8 +1698,8 @@ export default function CourseEditorPage() {
                               {lesson.document_name && <Badge variant="secondary">{lesson.document_name}</Badge>}
                               {lesson.video_url && (
                                 <>
-                                  <Button size="sm" variant="outline" asChild>
-                                    <a href={assetUrl(lesson.video_url)} target="_blank" rel="noreferrer">Xem video</a>
+                                  <Button size="sm" variant="outline" disabled={lesson.is_deleted} onClick={() => void handleViewLessonMedia(lesson.id, "video")}>
+                                    Xem video
                                   </Button>
                                   <Button
                                     size="sm"
@@ -1694,11 +1715,11 @@ export default function CourseEditorPage() {
                               )}
                               {lesson.document_url && (
                                 <>
-                                  <Button size="sm" variant="outline" asChild>
-                                    <a href={assetUrl(lesson.document_url)} target="_blank" rel="noreferrer">Xem tài liệu</a>
+                                  <Button size="sm" variant="outline" disabled={lesson.is_deleted} onClick={() => void handleViewLessonMedia(lesson.id, "document")}>
+                                    Xem tài liệu
                                   </Button>
-                                  <Button size="sm" variant="outline" asChild>
-                                    <a href={`${API_BASE_URL}/api/lessons/${lesson.id}/download-document`} download={lesson.document_name || true}>Tải tài liệu</a>
+                                  <Button size="sm" variant="outline" disabled={lesson.is_deleted} onClick={() => void handleDownloadLessonDocument(lesson)}>
+                                    Tải tài liệu
                                   </Button>
                                 </>
                               )}

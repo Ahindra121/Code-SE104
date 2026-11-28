@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.dependencies.auth import require_roles
-from app.models.entities import Course, CourseProgress, Review, User, UserRole
+from app.models.entities import Course, Enrollment, EnrollmentStatus, Review, User, UserRole
+from app.routers.progress import course_completion_error
 from app.schemas.common import ok
 from app.schemas.review import (
     CourseReviewSummaryOut,
@@ -52,15 +53,14 @@ def _review_public_out(review: Review) -> ReviewPublicOut:
 
 
 def _has_completed_course(db: Session, student_id: int, course_id: int) -> bool:
-    return bool(
-        db.scalar(
-            select(CourseProgress.id).where(
-                CourseProgress.student_id == student_id,
-                CourseProgress.course_id == course_id,
-                CourseProgress.is_completed.is_(True),
-            )
+    enrollment = db.scalar(
+        select(Enrollment).where(
+            Enrollment.student_id == student_id,
+            Enrollment.course_id == course_id,
+            Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
         )
     )
+    return enrollment is not None and course_completion_error(db, student_id, enrollment.course) is None
 
 
 def _assert_can_review(db: Session, student_id: int, course_id: int) -> None:

@@ -295,7 +295,8 @@ Lưu ý quan trọng:
 
 - `SUPABASE_SERVICE_ROLE_KEY` là khóa bí mật, không commit lên GitHub.
 - Nếu thiếu cấu hình Supabase, các chức năng upload sẽ báo lỗi.
-- `course-assets` và `lesson-files` nên cho phép đọc public nếu muốn frontend hiển thị trực tiếp file đã upload.
+- Đặt `course-assets` ở chế độ public để hiển thị ảnh đại diện. Đặt `lesson-files` và `verification-files` ở chế độ private. Backend kiểm tra quyền rồi cấp URL có thời hạn để xem hoặc tải tệp.
+- Nếu `lesson-files` đã được tạo ở chế độ public, chuyển bucket này sang private trong Supabase. Backend vẫn hỗ trợ các tệp đã upload trước đó trong cùng bucket.
 
 ## 8. Một Số Chức Năng Chính
 

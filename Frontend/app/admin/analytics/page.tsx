@@ -13,12 +13,12 @@ type AdminReport = {
   courses: number
   enrollments: number
   certificates: number
-  revenue: number
+  enrollment_list_value: number
   pending_courses: number
   pending_deletions: number
   pending_reactivations: number
   category_data: { name: string; value: number }[]
-  revenue_data: { month: string; revenue: number; users: number }[]
+  enrollment_list_value_data: { month: string; enrollment_list_value: number; users: number }[]
 }
 
 const emptyReport: AdminReport = {
@@ -27,12 +27,12 @@ const emptyReport: AdminReport = {
   courses: 0,
   enrollments: 0,
   certificates: 0,
-  revenue: 0,
+  enrollment_list_value: 0,
   pending_courses: 0,
   pending_deletions: 0,
   pending_reactivations: 0,
   category_data: [],
-  revenue_data: [{ month: "Hiện tại", revenue: 0, users: 0 }],
+  enrollment_list_value_data: [{ month: "Hiện tại", enrollment_list_value: 0, users: 0 }],
 }
 
 export default function AdminAnalyticsPage() {
@@ -57,7 +57,7 @@ export default function AdminAnalyticsPage() {
       {error && <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
 
       <div className="mb-8 grid gap-4 md:grid-cols-4">
-        <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Doanh thu</p><p className="mt-2 text-2xl font-bold text-foreground">{report.revenue.toLocaleString("vi-VN")}đ</p></div><DollarSign className="h-6 w-6 text-green-600" /></div></CardContent></Card>
+        <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Giá trị ghi danh theo giá niêm yết</p><p className="mt-2 text-2xl font-bold text-foreground">{(report.enrollment_list_value ?? 0).toLocaleString("vi-VN")}đ</p></div><DollarSign className="h-6 w-6 text-green-600" /></div></CardContent></Card>
         <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Người dùng</p><p className="mt-2 text-2xl font-bold text-foreground">{report.users.toLocaleString("vi-VN")}</p></div><Users className="h-6 w-6 text-primary" /></div></CardContent></Card>
         <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Khóa học</p><p className="mt-2 text-2xl font-bold text-foreground">{report.courses.toLocaleString("vi-VN")}</p></div><BookOpen className="h-6 w-6 text-amber-600" /></div></CardContent></Card>
         <Card><CardContent className="p-6"><div className="flex items-center justify-between"><div><p className="text-sm text-muted-foreground">Cần xử lý</p><p className="mt-2 text-2xl font-bold text-foreground">{report.pending_courses + report.pending_deletions + report.pending_reactivations}</p></div><TrendingUp className="h-6 w-6 text-accent" /></div></CardContent></Card>
@@ -65,8 +65,8 @@ export default function AdminAnalyticsPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader><CardTitle>Doanh thu và người dùng</CardTitle></CardHeader>
-          <CardContent>{loading ? <p className="text-sm text-muted-foreground">Đang tải...</p> : <SimpleLineChart data={report.revenue_data} />}</CardContent>
+          <CardHeader><CardTitle>Giá trị ghi danh và người dùng</CardTitle></CardHeader>
+          <CardContent>{loading ? <p className="text-sm text-muted-foreground">Đang tải...</p> : <SimpleLineChart data={report.enrollment_list_value_data ?? []} />}</CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle>Khóa học theo danh mục</CardTitle></CardHeader>

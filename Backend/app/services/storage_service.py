@@ -1,6 +1,7 @@
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile, status
@@ -32,11 +33,28 @@ def _public_url(bucket: str, storage_path: str) -> str:
     return result.get("publicUrl") or result.get("publicURL") or result.get("signedURL") or storage_path
 
 
-def _strip_public_url(url_or_path: str, bucket: str) -> str:
-    marker = f"/storage/v1/object/public/{bucket}/"
-    if marker not in url_or_path:
-        return url_or_path
-    return url_or_path.split(marker, 1)[1].split("?", 1)[0]
+def storage_object_path(url_or_path: str | None, bucket: str) -> str | None:
+    if not url_or_path:
+        return None
+    try:
+        url = urlsplit(url_or_path)
+        origin = urlsplit(settings.supabase_url)
+    except ValueError:
+        return None
+    path = unquote(url.path)
+    if url.scheme or url.netloc:
+        if (url.scheme, url.netloc) != (origin.scheme, origin.netloc) or not origin.netloc:
+            return None
+        prefix = f"{origin.path.rstrip('/')}/storage/v1/object/"
+        if not path.startswith(prefix):
+            return None
+        access, _, remainder = path.removeprefix(prefix).partition("/")
+        path_bucket, _, path = remainder.partition("/")
+        if access not in {"public", "authenticated", "sign"} or path_bucket != bucket:
+            return None
+    if "\\" in path or any(part in {"", ".", ".."} for part in path.split("/")):
+        return None
+    return path
 
 
 async def upload_file_to_storage(
@@ -82,10 +100,10 @@ async def upload_file_to_storage(
     return url_or_path, safe_name, extension.lstrip(".")
 
 
-def delete_storage_file(url_or_path: str | None, bucket: str) -> None:
-    if not url_or_path or url_or_path.startswith("/uploads/"):
+def delete_storage_file(url_or_path: str | None, bucket: str, folder: str) -> None:
+    storage_path = storage_object_path(url_or_path, bucket)
+    if not storage_path or storage_path.rpartition("/")[0] != folder:
         return
-    storage_path = _strip_public_url(url_or_path, bucket)
     try:
         _client().storage.from_(bucket).remove([storage_path])
     except Exception:

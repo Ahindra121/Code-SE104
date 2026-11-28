@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.dependencies.auth import get_optional_current_user, require_roles
 from app.models.entities import (
@@ -30,7 +31,7 @@ from app.schemas.course import (
     CourseModeration,
     CourseUpdate,
 )
-from app.core.config import settings
+from app.schemas.user import UserOut
 from app.services.course_service import assert_course_owner, course_to_out
 from app.services.settings_service import get_extensions_setting, get_int_setting
 from app.services.storage_service import delete_storage_file, upload_file_to_storage
@@ -59,10 +60,6 @@ def _active_student_count(db: Session, course_id: int) -> int:
             Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
         )
     ) or 0
-
-
-def _delete_upload(url: str | None) -> None:
-    delete_storage_file(url, settings.supabase_course_assets_bucket)
 
 
 async def _save_thumbnail(db: Session, file: UploadFile, course_id: int) -> str:
@@ -112,7 +109,10 @@ def list_courses(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=12, ge=1, le=100),
     db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_current_user),
 ):
+    if include_all and (not current_user or current_user.role != UserRole.admin):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only admin can list unapproved courses")
     filters = [Course.is_deleted.is_(False)]
     if not include_all:
         filters.append(Course.status == CourseStatus.approved)
@@ -150,6 +150,8 @@ def my_courses(db: Session = Depends(get_db), current_user: User = Depends(requi
 
 @router.post("")
 def create_course(payload: CourseCreate, db: Session = Depends(get_db), current_user: User = Depends(require_roles(UserRole.instructor))):
+    if payload.status not in [CourseStatus.draft, *REVIEW_STATUSES]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="New courses must start as draft or pending review")
     verification = db.scalar(
         select(InstructorVerification).where(
             InstructorVerification.user_id == current_user.id,
@@ -189,7 +191,7 @@ def get_course(
             or (current_user.role == UserRole.instructor and course.instructor_id == current_user.id)
         )
     )
-    if course.status != CourseStatus.approved and not can_view_unapproved:
+    if course.status != CourseStatus.approved and not course.is_deleted and not can_view_unapproved:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     return ok(course_to_out(db, course))
 
@@ -223,7 +225,7 @@ async def upload_course_thumbnail(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.instructor, UserRole.admin)),
 ):
-    course = db.get(Course, course_id)
+    course = db.get(Course, course_id, with_for_update=True)
     if not course or course.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     if current_user.role == UserRole.instructor:
@@ -231,8 +233,8 @@ async def upload_course_thumbnail(
 
     old_url = course.thumbnail_url
     course.thumbnail_url = await _save_thumbnail(db, file, course.id)
-    _delete_upload(old_url)
     db.commit()
+    delete_storage_file(old_url, settings.supabase_course_assets_bucket, f"courses/course_{course.id}/thumbnail")
     db.refresh(course)
     return ok(course_to_out(db, course), "Course thumbnail uploaded")
 
@@ -386,7 +388,7 @@ def get_course_review_info(course_id: int, db: Session = Depends(get_db), _: Use
     return ok(
         {
             "course": course_to_out(db, course),
-            "instructor": course_to_out(db, course).instructor,
+            "instructor": UserOut.model_validate(course.instructor) if course.instructor else None,
             "instructor_verification": verification_data,
             "major": ", ".join(item["major"] for item in qualifications) if qualifications else (verification.major if verification else None),
             "degree_url": primary_qualification["degree_url"] if primary_qualification else (verification.degree_url if verification else None),

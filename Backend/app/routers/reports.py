@@ -58,7 +58,7 @@ def instructor_report(db: Session = Depends(get_db), current_user: User = Depend
         avg_score = db.scalar(select(func.coalesce(func.avg(QuizAttempt.score), 0)).where(QuizAttempt.course_id == course.id)) or 0
         total_lessons = db.scalar(select(func.count(LearningProgress.id)).where(LearningProgress.course_id == course.id)) or 0
         completed = db.scalar(select(func.count(LearningProgress.id)).where(LearningProgress.course_id == course.id, LearningProgress.is_completed.is_(True))) or 0
-        revenue = float(course.price or 0) * students
+        enrollment_list_value = float(course.price or 0) * students
         rating = db.scalar(
             select(func.coalesce(func.avg(Review.average_rating), 0)).where(
                 Review.course_id == course.id,
@@ -70,7 +70,8 @@ def instructor_report(db: Session = Depends(get_db), current_user: User = Depend
             "title": course.title,
             "category": course.category,
             "students": students,
-            "revenue": revenue,
+            "revenue": 0,
+            "enrollment_list_value": enrollment_list_value,
             "rating": round(float(rating), 2),
             "completion_rate": 0 if total_lessons == 0 else round((completed / total_lessons) * 100, 2),
             "average_quiz_score": round(float(avg_score), 2),
@@ -129,7 +130,7 @@ def admin_report(db: Session = Depends(get_db), _: User = Depends(require_roles(
         .order_by(func.count(Course.id).desc())
     ).all()
     course_rows = db.scalars(select(Course).where(Course.is_deleted.is_(False))).all()
-    revenue = 0.0
+    enrollment_list_value = 0.0
     for course in course_rows:
         students = db.scalar(
             select(func.count(Enrollment.id)).where(
@@ -137,7 +138,7 @@ def admin_report(db: Session = Depends(get_db), _: User = Depends(require_roles(
                 Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
             )
         ) or 0
-        revenue += float(course.price or 0) * students
+        enrollment_list_value += float(course.price or 0) * students
     pending_deletions = db.scalar(
         select(func.count(CourseDeletionRequest.id)).where(CourseDeletionRequest.status == CourseDeletionRequestStatus.pending)
     ) or 0
@@ -153,18 +154,21 @@ def admin_report(db: Session = Depends(get_db), _: User = Depends(require_roles(
         )
         or 0
     )
+    users = db.scalar(select(func.count(User.id))) or 0
     return ok({
-        "users": db.scalar(select(func.count(User.id))) or 0,
+        "users": users,
         "instructors": db.scalar(select(func.count(User.id)).where(User.role == UserRole.instructor)) or 0,
         "courses": len(course_rows),
         "enrollments": db.scalar(select(func.count(Enrollment.id))) or 0,
         "certificates": db.scalar(select(func.count(Certificate.id))) or 0,
-        "revenue": revenue,
+        "revenue": 0,
+        "enrollment_list_value": enrollment_list_value,
         "pending_courses": pending_courses,
         "pending_deletions": pending_deletions,
         "pending_reactivations": pending_reactivations,
         "category_data": [{"name": name, "value": value} for name, value in category_rows],
-        "revenue_data": [
-            {"month": "Hiện tại", "revenue": revenue, "users": db.scalar(select(func.count(User.id))) or 0}
+        "revenue_data": [{"month": "Hiện tại", "revenue": 0, "users": users}],
+        "enrollment_list_value_data": [
+            {"month": "Hiện tại", "enrollment_list_value": enrollment_list_value, "users": users}
         ],
     })

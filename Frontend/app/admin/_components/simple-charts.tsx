@@ -21,20 +21,24 @@ export function SimpleBarChart({ data }: { data: { name: string; value: number }
   )
 }
 
-export function SimpleLineChart({ data }: { data: { month: string; revenue: number; users: number }[] }) {
-  const maxRevenue = Math.max(1, ...data.map((d) => d.revenue))
+export function SimpleLineChart({ data }: { data: { month: string; enrollment_list_value: number; users: number }[] }) {
+  const maxEnrollmentValue = Math.max(1, ...data.map((item) => item.enrollment_list_value))
+  const maxUsers = Math.max(1, ...data.map((item) => item.users))
 
   return (
     <div className="flex h-48 items-end gap-2">
       {data.map((item, index) => (
         <div key={index} className="flex flex-1 flex-col items-center gap-2">
-          <div
-            className="relative w-full overflow-hidden rounded-t bg-primary/20"
-            style={{ height: `${(item.revenue / maxRevenue) * 150}px` }}
-          >
+          <div className="flex w-full items-end gap-1">
             <div
-              className="absolute bottom-0 w-full rounded-t bg-primary transition-all"
-              style={{ height: `${(item.users / maxRevenue) * 150}px` }}
+              className="w-1/2 rounded-t bg-primary/30"
+              title={`Giá trị ghi danh ${item.enrollment_list_value.toLocaleString("vi-VN")}đ`}
+              style={{ height: `${(item.enrollment_list_value / maxEnrollmentValue) * 150}px` }}
+            />
+            <div
+              className="w-1/2 rounded-t bg-primary"
+              title={`${item.users.toLocaleString("vi-VN")} người dùng`}
+              style={{ height: `${(item.users / maxUsers) * 150}px` }}
             />
           </div>
           <span className="text-xs text-muted-foreground">{item.month}</span>

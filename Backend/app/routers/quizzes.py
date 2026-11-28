@@ -15,7 +15,7 @@ router = APIRouter(prefix="/quizzes", tags=["Quizzes"])
 @router.post("/submit")
 def submit_quiz(payload: QuizSubmit, db: Session = Depends(get_db), current_user: User = Depends(require_roles(UserRole.student))):
     lesson = db.get(Lesson, payload.lesson_id)
-    if not lesson or lesson.is_deleted:
+    if not lesson or lesson.is_deleted or not lesson.is_visible:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
     enrolled = db.scalar(
         select(Enrollment).where(

@@ -1,12 +1,13 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.dependencies.auth import get_current_user, require_roles
-from app.models.entities import Certificate, Course, CourseProgress, Enrollment, EnrollmentStatus, FinalTest, LearningProgress, Lesson, QuizAttempt, Question, User, UserRole
+from app.models.entities import Certificate, User, UserRole
+from app.routers.progress import course_completion_error, require_enrollment
 from app.schemas.certificate import CertificateOut
 from app.schemas.common import ok
 
@@ -14,56 +15,10 @@ router = APIRouter(prefix="/certificates", tags=["Certificates"])
 
 
 def eligibility(db: Session, student_id: int, course_id: int) -> None:
-    enrolled = db.scalar(
-        select(Enrollment).where(
-            Enrollment.student_id == student_id,
-            Enrollment.course_id == course_id,
-            Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
-        )
-    )
-    if not enrolled:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enrollment required")
-    course = db.get(Course, course_id)
-    final_test = db.scalar(select(FinalTest).where(FinalTest.course_id == course_id, FinalTest.is_active.is_(True)))
-    if final_test and (not course or course.require_final_test):
-        course_progress = db.scalar(
-            select(CourseProgress).where(
-                CourseProgress.student_id == student_id,
-                CourseProgress.course_id == course_id,
-                CourseProgress.is_completed.is_(True),
-            )
-        )
-        if not course_progress:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Final test is not passed")
-        return
-    total_lessons = db.scalar(select(func.count(Lesson.id)).where(Lesson.course_id == course_id, Lesson.is_deleted.is_(False), Lesson.is_visible.is_(True))) or 0
-    completed_lessons = db.scalar(
-        select(func.count(LearningProgress.id)).where(
-            LearningProgress.student_id == student_id,
-            LearningProgress.course_id == course_id,
-            LearningProgress.is_completed.is_(True),
-        )
-    ) or 0
-    if total_lessons == 0 or completed_lessons < total_lessons:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Course lessons are not 100% completed")
-
-    quiz_lessons = db.scalars(
-        select(Lesson.id)
-        .join(Question, Question.lesson_id == Lesson.id)
-        .where(Lesson.course_id == course_id, Question.is_active.is_(True))
-        .distinct()
-    ).all()
-    for lesson_id in quiz_lessons:
-        passed = db.scalar(
-            select(QuizAttempt).where(
-                QuizAttempt.student_id == student_id,
-                QuizAttempt.course_id == course_id,
-                QuizAttempt.lesson_id == lesson_id,
-                QuizAttempt.passed.is_(True),
-            )
-        )
-        if not passed:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Required quizzes are not passed")
+    enrollment = require_enrollment(db, student_id, course_id)
+    error = course_completion_error(db, student_id, enrollment.course)
+    if error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
 
 
 @router.post("/course/{course_id}")

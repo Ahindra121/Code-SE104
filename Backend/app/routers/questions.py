@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.dependencies.auth import get_current_user, require_roles
-from app.models.entities import Enrollment, EnrollmentStatus, Lesson, Question, User, UserRole
+from app.models.entities import Lesson, Question, User, UserRole
+from app.routers.lessons import can_access_lesson
 from app.schemas.common import ok
 from app.schemas.quiz import QuestionCreate, QuestionForStudent, QuestionOut, QuestionUpdate
 from app.services.course_service import assert_course_owner
@@ -46,16 +47,9 @@ def list_questions(
     if current_user.role == UserRole.admin:
         questions = db.scalars(select(Question).where(Question.lesson_id == lesson_id, Question.is_active.is_(True))).all()
         return ok([QuestionOut.model_validate(question) for question in questions])
+    if lesson.is_deleted or not can_access_lesson(db, current_user, lesson):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Lesson access denied")
     questions = db.scalars(select(Question).where(Question.lesson_id == lesson_id, Question.is_active.is_(True))).all()
-    enrolled = db.scalar(
-        select(Enrollment).where(
-            Enrollment.student_id == current_user.id,
-            Enrollment.course_id == lesson.course_id,
-            Enrollment.status.in_([EnrollmentStatus.active, EnrollmentStatus.completed]),
-        )
-    )
-    if not enrolled:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enrollment required")
     return ok([
         QuestionForStudent(
             id=q.id,
